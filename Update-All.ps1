@@ -219,14 +219,18 @@ try {
         Get-WindowsUpdate @wuParams | Tee-Object -Variable wuOutput | Out-Host
 
         $wuItems    = @($wuOutput | Where-Object { $null -ne $_ })
-        $withResult = @($wuItems  | Where-Object { $_.PSObject.Properties['Result'] })
-        $failed     = @($withResult | Where-Object { $_.Result -match 'Failed' } |
-                        ForEach-Object { $_.Title } | Select-Object -Unique)
-        $installed  = @($withResult | Where-Object { $_.Result -match 'Installed' } |
-                        ForEach-Object { $_.Title } | Select-Object -Unique)
+        $withResult = @($wuItems  | Where-Object { $_.PSObject.Properties['Result'] -and $_.PSObject.Properties['Title'] })
 
-        if ($failed.Count -gt 0) {
-            Set-StepResult 'Warnung' ('{0} Update(s) fehlgeschlagen: {1}' -f $failed.Count, ($failed -join '; '))
+        # PSWindowsUpdate meldet je Update mehrere Stufen (Accepted, Downloaded und
+        # zuletzt Installed, Failed oder Aborted). Maßgeblich ist die letzte Meldung:
+        # Alles außer "Installed" gilt als nicht installiert.
+        $final     = @($withResult | Group-Object -Property Title | ForEach-Object { @($_.Group)[-1] })
+        $installed = @($final | Where-Object { [string]$_.Result -eq 'Installed' })
+        $notDone   = @($final | Where-Object { [string]$_.Result -ne 'Installed' })
+
+        if ($notDone.Count -gt 0) {
+            $list = ($notDone | ForEach-Object { '{0} [{1}]' -f $_.Title, $_.Result }) -join '; '
+            Set-StepResult 'Warnung' ('{0} Update(s) nicht installiert: {1}' -f $notDone.Count, $list)
         }
         elseif ($installed.Count -gt 0) {
             Set-StepResult 'OK' ('{0} Update(s) installiert' -f $installed.Count)
